@@ -168,6 +168,7 @@ function renderForm(date) {
       <div><strong>${isToday ? 'Hoy' : longDate(date)}</strong><span>${isToday ? longDate(date) : L.parseDate(date).getFullYear()}</span></div>
       <button type="button" class="icon" data-action="go-day" data-date="${L.addDays(date, 1)}" aria-label="Día siguiente" ${date >= today() ? 'disabled' : ''}>›</button>
     </div>
+    ${isToday && new Date().getHours() < 4 ? `<button type="button" class="reminder" data-action="go-day" data-date="${L.addDays(date, -1)}">Es de madrugada: acá estás cargando el día nuevo. Tocá para completar el de ayer.</button>` : ''}
     <p id="status" class="status">${saved ? 'Guardado ✓' : 'Sin cargar todavía. Se guarda solo.'}</p>
 
     <form autocomplete="off">
@@ -698,6 +699,7 @@ document.getElementById('cloud-connect').addEventListener('click', async (ev) =>
 document.getElementById('cloud-now').addEventListener('click', async () => {
   cloud.schedule();
   await cloud.flush();
+  await cloud.flush(); // por si ya había una subida en curso
   updateCloud();
 });
 
@@ -707,8 +709,15 @@ document.getElementById('cloud-off').addEventListener('click', () => {
 
 store.onChange(() => cloud.schedule());
 cloud.onStatus(updateCloud);
-addEventListener('online', () => cloud.flush());
-document.addEventListener('visibilitychange', () => cloud.flush());
+addEventListener('online', () => cloud.flush(true));
+document.addEventListener('visibilitychange', () => cloud.flush(!document.hidden));
+// Llegaron cambios de otro dispositivo: mostrarlos sin cortar lo que se está escribiendo.
+cloud.onMerge(() => {
+  if (!current) return route();
+  current = store.getEntry(current.date) || L.emptyEntry(current.date);
+  removed = [];
+  if (!view.querySelector('input:not([type=checkbox]):focus, textarea:focus')) redraw();
+});
 
 // ---------- Navegación y eventos ----------
 
@@ -773,7 +782,7 @@ addEventListener('resize', () => {
 });
 
 route();
-cloud.flush();
+cloud.flush(true);
 
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

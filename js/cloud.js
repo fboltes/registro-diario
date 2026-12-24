@@ -17,16 +17,25 @@ const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 const material = (pass) => crypto.subtle.importKey('raw', enc.encode(pass), 'PBKDF2', false, ['deriveKey', 'deriveBits']);
 const params = (salt) => ({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITERATIONS });
-const aesKey = async (pass, salt) => crypto.subtle.deriveKey(params(salt), await material(pass), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+
+// Derivar la clave tarda: se guarda en memoria mientras la app está abierta.
+const cache = new Map();
+const cached = (id, make) => {
+  if (!cache.has(id)) cache.set(id, make().catch((err) => { cache.delete(id); throw err; }));
+  return cache.get(id);
+};
+const aesKey = (pass, salt) => cached(`k:${pass}:${toB64(salt)}`, async () =>
+  crypto.subtle.deriveKey(params(salt), await material(pass), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']));
+let salt; // el mismo durante la sesión; el vector inicial cambia en cada copia
 
 /** Contraseña de acceso al script, derivada de la clave: la clave nunca sale del teléfono. */
-export async function accessToken(pass) {
+export const accessToken = (pass) => cached(`t:${pass}`, async () => {
   const bits = await crypto.subtle.deriveBits(params(enc.encode('registro-diario:acceso')), await material(pass), 256);
   return toB64(new Uint8Array(bits));
-}
+});
 
 export async function encrypt(pass, plain) {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
+  salt ??= crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(pass, salt), enc.encode(plain));
   return JSON.stringify({ v: 1, salt: toB64(salt), iv: toB64(iv), data: toB64(new Uint8Array(data)) });
@@ -71,22 +80,33 @@ async function call(url, body) {
   return res;
 }
 
-let running = null;
+let merged = () => {};
+/** Se llama cuando la copia trajo cambios de otro dispositivo. */
+export const onMerge = (fn) => { merged = fn; };
+
+/** Primero junta lo que haya en la copia, después sube. Así un dispositivo no pisa a otro. */
 async function send() {
   const config = getConfig();
-  // Sin días cargados no se sube nada: una app recién instalada no debe pisar la copia.
   if (!config) return;
   const version = config.version || 0;
-  if (!store.allEntries().length) return patch({ sent: version });
-  const today = L.isoDate(new Date());
   try {
-    await call(config.url, {
-      action: 'save',
-      token: await accessToken(config.pass),
-      payload: await encrypt(config.pass, store.backupJSON()),
-      date: today,
-      done: dayComplete(store.getEntry(today)),
-    });
+    const token = await accessToken(config.pass);
+    const { payload } = await call(config.url, { action: 'load', token });
+    if (!getConfig()) return; // se desactivó mientras tanto
+    if (payload && store.sync(await decrypt(config.pass, payload))) merged();
+    const today = L.isoDate(new Date());
+    const backup = store.backupJSON();
+    const { entries, deleted } = JSON.parse(backup);
+    // Sin nada cargado ni borrado no se sube: una app recién instalada no pisa la copia.
+    if (entries.length || Object.keys(deleted).length) {
+      await call(config.url, {
+        action: 'save',
+        token,
+        payload: await encrypt(config.pass, backup),
+        date: today,
+        done: dayComplete(store.getEntry(today)),
+      });
+    }
     patch({ sent: version, lastSync: new Date().toISOString(), error: '' });
   } catch (err) {
     patch({ error: err.message });
@@ -96,11 +116,19 @@ async function send() {
   }
 }
 
-/** Sube si hay cambios sin enviar. Nunca lanza: el error queda en el estado. */
-export async function flush() {
+let running = null;
+let lastRun = 0;
+/**
+ * Sincroniza si hay cambios sin enviar, o si `pull` y pasó un minuto (para traer lo de otro
+ * dispositivo). Nunca lanza: el error queda en el estado.
+ */
+export async function flush(pull = false) {
   if (running) return running;
   const c = getConfig();
-  if (!c || (c.version || 0) === (c.sent || 0)) return;
+  if (!c) return;
+  const pending = (c.version || 0) !== (c.sent || 0);
+  if (!pending && !(pull && Date.now() - lastRun > 60000)) return;
+  lastRun = Date.now();
   running = send().catch(() => {}).finally(() => { running = null; });
   await running;
   const after = getConfig();
@@ -116,17 +144,14 @@ export function schedule(changed = true) {
   timer = setTimeout(flush, 3000);
 }
 
-/** Conecta: primero junta lo que haya en la copia con lo del teléfono y después sube. */
+/** Conecta: comprueba la clave contra la copia, junta los datos y sube. */
 export async function connect(url, pass) {
   if (!URL_RE.test(url)) throw new Error('La dirección tiene que empezar con https://script.google.com/macros/s/ y terminar en /exec.');
   if (pass.length < 8) throw new Error('La clave tiene que tener al menos 8 caracteres.');
   const { payload } = await call(url, { action: 'load', token: await accessToken(pass) });
-  let restored = 0;
-  if (payload) {
-    const preview = store.previewImport(await decrypt(pass, payload));
-    restored = preview.added + preview.updated;
-    store.applyImport(preview);
-  }
+  const before = store.allEntries().length;
+  if (payload) store.sync(await decrypt(pass, payload));
+  const restored = Math.max(0, store.allEntries().length - before);
   setConfig({ url, pass, version: 1, sent: 0, lastSync: '', error: '' });
   await send();
   return restored;

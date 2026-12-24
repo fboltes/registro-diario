@@ -147,19 +147,63 @@ export function normalizeEntry(raw) {
 const names = (list, max) =>
   [...new Set((Array.isArray(list) ? list : []).map((n) => text(n, 60).trim()).filter(Boolean))].slice(0, max);
 
-/** Ajustes propios del usuario: etiquetas y tomas diarias. Viven solo en el dispositivo. */
+/** Fechas de cambios { clave: milisegundos }, descartando lo que no sirva. */
+export function normalizeStamps(raw) {
+  return Object.fromEntries(Object.entries(raw && typeof raw === 'object' ? raw : {})
+    .filter(([, t]) => Number.isFinite(t) && t > 0));
+}
+const latest = (a, b) => {
+  const out = { ...a };
+  for (const [k, t] of Object.entries(b)) if (!(out[k] >= t)) out[k] = t;
+  return out;
+};
+
+/**
+ * Ajustes propios del usuario: etiquetas y tomas diarias. No están en el código publicado.
+ * `added` y `removed` guardan cuándo cambió cada una, para juntar dos dispositivos.
+ */
 export function normalizeSettings(raw) {
+  const added = normalizeStamps(raw?.added);
+  const removed = normalizeStamps(raw?.removed);
+  const present = (key) => (added[key] ?? 0) >= (removed[key] ?? 0);
   const daily = new Map();
   for (const d of Array.isArray(raw?.daily) ? raw.daily : []) {
     const name = text(d?.name, 60).trim();
-    if (name && !daily.has(name)) daily.set(name, { name, dose: text(d.dose, 30).trim() });
+    if (name && !daily.has(name) && present(`daily:${name}`)) daily.set(name, { name, dose: text(d.dose, 30).trim() });
   }
-  return { tags: names(raw?.tags, 40), daily: [...daily.values()].slice(0, 20) };
+  return {
+    tags: names(raw?.tags, 80).filter((t) => present(`tag:${t}`)).slice(0, 40),
+    daily: [...daily.values()].slice(0, 20),
+    added,
+    removed,
+  };
 }
 
 export function mergeSettings(current, incoming) {
-  const other = normalizeSettings(incoming);
-  return normalizeSettings({ tags: [...current.tags, ...other.tags], daily: [...current.daily, ...other.daily] });
+  const a = normalizeSettings(current), b = normalizeSettings(incoming);
+  return normalizeSettings({
+    tags: [...a.tags, ...b.tags],
+    daily: [...a.daily, ...b.daily],
+    added: latest(a.added, b.added),
+    removed: latest(a.removed, b.removed),
+  });
+}
+
+/**
+ * Junta dos dispositivos: por día gana lo último que se hizo, sea editar o borrar.
+ * `deleted` es { fecha: cuándo se borró }.
+ */
+export function mergeSync(local, remote) {
+  const deletedAt = latest(local.deleted, remote.deleted);
+  const incoming = Object.fromEntries(remote.entries.map((e) => [e.date, e]));
+  const entries = {}, deleted = {};
+  for (const date of [...new Set([...Object.keys(local.entries), ...Object.keys(incoming), ...Object.keys(deletedAt)])].sort()) {
+    const mine = local.entries[date], theirs = incoming[date];
+    const e = theirs && (!mine || theirs.updatedAt > mine.updatedAt) ? theirs : mine;
+    if (e && !(deletedAt[date] >= e.updatedAt)) entries[date] = e;
+    else if (deletedAt[date]) deleted[date] = deletedAt[date];
+  }
+  return { entries, deleted };
 }
 
 /** Junta un backup con lo que ya hay: por cada día queda la versión editada más tarde. */
