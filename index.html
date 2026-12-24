@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#1f2a52">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Registro">
+  <title>Registro diario</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="no-print">
+    <span>Registro diario</span>
+    <button type="button" id="data-button">Backup</button>
+  </header>
+
+  <main id="view"><noscript>Esta app necesita JavaScript.</noscript></main>
+
+  <nav class="no-print" aria-label="Pantallas">
+    <a href="#/hoy" data-tab="hoy">Hoy</a>
+    <a href="#/historial" data-tab="historial">Historial</a>
+    <a href="#/graficos" data-tab="graficos">Gráficos</a>
+    <a href="#/comparar" data-tab="comparar">Comparar</a>
+    <a href="#/resumen" data-tab="resumen">Resumen</a>
+  </nav>
+
+  <dialog id="data-dialog">
+    <h2>Backup de datos</h2>
+    <p id="data-info"></p>
+    <button type="button" class="primary" id="export-json">Exportar backup (JSON)</button>
+    <label class="button">Importar backup<input type="file" id="import-json" accept=".json,application/json" class="sr-only"></label>
+    <p class="hint">Tus datos viven solo en este dispositivo. Si borrás los datos del navegador o desinstalás la app, se pierden: guardá un backup cada tanto, fuera del celular.</p>
+    <form method="dialog"><button>Cerrar</button></form>
+  </dialog>
+
+  <div id="toast" role="status"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
