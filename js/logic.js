@@ -1,17 +1,36 @@
 // Cálculos puros, sin DOM ni almacenamiento. Se prueban con `node --test`.
 
+const AMOUNT = ['No', 'Poco', 'Bastante', 'Mucho'];
+const INTENSITY = ['No', 'Leve', 'Moderado', 'Fuerte'];
+
+// count: unidades por día · level: 0 a 3 · bool: sí o no
 export const FACTORS = [
-  { key: 'coffee', label: 'Café o mate', short: 'Café/mate', count: true },
-  { key: 'tobacco', label: 'Cigarrillo o habano', short: 'Tabaco' },
-  { key: 'marijuana', label: 'Marihuana', short: 'Marihuana' },
-  { key: 'alcohol', label: 'Alcohol', short: 'Alcohol' },
-  { key: 'gym', label: 'Gimnasio', short: 'Gimnasio' },
-  { key: 'joint', label: 'Dolor o inflamación articular', short: 'Dolor articular' },
-  { key: 'workStress', label: 'Estrés laboral', short: 'Estrés laboral' },
-  { key: 'conflict', label: 'Discusión o conflicto', short: 'Discusión' },
-  { key: 'diet', label: 'Comí distinto de lo habitual', short: 'Comida distinta' },
-  { key: 'nap', label: 'Dormí siesta', short: 'Siesta' },
+  { key: 'coffee', label: 'Café', kind: 'count', unit: 'tazas' },
+  { key: 'mate', label: 'Mate', kind: 'level', levels: AMOUNT },
+  { key: 'cigarette', label: 'Cigarrillo', kind: 'count', unit: 'unidades' },
+  { key: 'cigar', label: 'Habano', kind: 'count', unit: 'unidades' },
+  { key: 'marijuana', label: 'Marihuana', kind: 'level', levels: AMOUNT },
+  { key: 'alcohol', label: 'Alcohol', kind: 'count', unit: 'vasos o copas' },
+  { key: 'joint', label: 'Dolor o inflamación articular', short: 'Dolor articular', kind: 'level', levels: INTENSITY },
+  { key: 'workStress', label: 'Estrés laboral', kind: 'level', levels: INTENSITY },
+  { key: 'conflict', label: 'Discusión o conflicto', short: 'Discusión', kind: 'level', levels: INTENSITY },
+  { key: 'gym', label: 'Gimnasio', kind: 'bool' },
+  { key: 'diet', label: 'Comí distinto de lo habitual', short: 'Comida distinta', kind: 'bool' },
+  { key: 'nap', label: 'Dormí siesta', short: 'Siesta', kind: 'bool' },
 ];
+
+// En una cantidad o intensidad, `true` significa "sí, sin detalle": viene de registros
+// anteriores, cuando era una casilla. No se le inventa un número.
+export const hasFactor = (e, f) => e.factors[f.key] === true || e.factors[f.key] > 0;
+export const factorAmount = (e, f) => (f.kind === 'bool' || e.factors[f.key] === true ? null : e.factors[f.key]);
+
+/** Texto de un factor presente, para el resumen: "Café ×3", "Mate poco". */
+export function factorText(e, f) {
+  const name = f.short || f.label;
+  const v = e.factors[f.key];
+  if (v === true) return name;
+  return f.kind === 'count' ? `${name} ×${v}` : `${name} ${f.levels[v].toLowerCase()}`;
+}
 
 export const MOMENTS = [
   { key: 'morning', label: 'Mañana' },
@@ -52,7 +71,7 @@ export function lastDays(end, n) {
 
 export function emptyEntry(date) {
   const factors = {};
-  for (const f of FACTORS) factors[f.key] = f.count ? 0 : false;
+  for (const f of FACTORS) factors[f.key] = f.kind === 'bool' ? false : 0;
   return {
     date,
     sleep: { bed: '', wake: '', awakenings: null, quality: null, feeling: null },
@@ -92,7 +111,12 @@ export function normalizeEntry(raw) {
   const a = raw.anxiety || {};
   for (const k of Object.keys(e.anxiety)) e.anxiety[k] = intIn(a[k], 0, 10);
   const f = raw.factors || {};
-  for (const x of FACTORS) e.factors[x.key] = x.count ? intIn(f[x.key], 0, 99) ?? 0 : f[x.key] === true;
+  for (const x of FACTORS) {
+    // "tobacco" era la casilla única de cigarrillo o habano.
+    const v = x.key === 'cigarette' && f.cigarette === undefined ? f.tobacco : f[x.key];
+    if (x.kind === 'bool') e.factors[x.key] = v === true;
+    else e.factors[x.key] = v === true ? true : intIn(v, 0, x.kind === 'level' ? 3 : 99) ?? 0;
+  }
   e.note = text(raw.note, 5000);
   e.updatedAt = Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0;
   return e;
@@ -169,7 +193,6 @@ export const METRICS = [
   { key: 'quality', label: 'Calidad del sueño (1 a 5)', get: (e) => e.sleep.quality },
   { key: 'feeling', label: 'Cómo me levanté (1 a 5)', get: (e) => e.sleep.feeling },
   { key: 'clona', label: 'Clonazepam (mg)', get: clonazepamMg },
-  { key: 'coffee', label: 'Café o mate (cantidad)', get: (e) => e.factors.coffee },
 ];
 
 export function compareGroups(entries) {
@@ -180,11 +203,12 @@ export function compareGroups(entries) {
     return { value: mean(values), n: values.length };
   };
   const metrics = METRICS.map((m) => ({ label: m.label, high: stat(high, m.get), low: stat(low, m.get) }));
-  const share = (group, key) => {
-    const days = group.filter((e) => e.factors[key]).length;
-    return { days, total: group.length, ratio: group.length ? days / group.length : null };
+  const share = (group, f) => {
+    const days = group.filter((e) => hasFactor(e, f)).length;
+    const average = mean(group.map((e) => factorAmount(e, f)));
+    return { days, total: group.length, ratio: group.length ? days / group.length : null, average };
   };
-  const factors = FACTORS.map((f) => ({ label: f.label, high: share(high, f.key), low: share(low, f.key) }));
+  const factors = FACTORS.map((f) => ({ factor: f, label: f.label, high: share(high, f), low: share(low, f) }));
   return { high: high.length, low: low.length, metrics, factors };
 }
 
@@ -194,7 +218,7 @@ export function compareGroups(entries) {
 export function toCSV(entries) {
   const head = ['Fecha', 'Me acosté', 'Me levanté', 'Horas de sueño', 'Despertares', 'Calidad (1-5)',
     'Cómo me levanté (1-5)', 'Ansiedad', 'Ansiedad mañana', 'Ansiedad tarde', 'Ansiedad noche',
-    'Clonazepam mg', 'Total mg', 'Tomas', ...FACTORS.map((f) => f.label), 'Nota'];
+    'Clonazepam mg', 'Total mg', 'Tomas', ...FACTORS.map((f) => (f.unit ? `${f.label} (${f.unit})` : f.label)), 'Nota'];
   const cell = (v) => {
     if (v == null) return '';
     if (typeof v === 'number') return String(Math.round(v * 1000) / 1000).replace('.', ',');
@@ -208,7 +232,11 @@ export function toCSV(entries) {
     e.sleep.awakenings, e.sleep.quality, e.sleep.feeling,
     e.anxiety.level, e.anxiety.morning, e.anxiety.afternoon, e.anxiety.night,
     clonazepamMg(e), totalMg(e), medsText(e),
-    ...FACTORS.map((f) => (f.count ? e.factors[f.key] : e.factors[f.key] ? 'Sí' : 'No')),
+    ...FACTORS.map((f) => {
+      const v = e.factors[f.key];
+      if (f.kind === 'bool' || v === true) return v ? 'Sí' : 'No';
+      return f.kind === 'count' ? v : f.levels[v];
+    }),
     e.note,
   ]);
   return [head, ...rows].map((r) => r.map(cell).join(';')).join('\r\n');

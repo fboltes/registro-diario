@@ -28,7 +28,7 @@ export function buildChart(dates, byDate, { width, split }) {
   const xs = dates.map((_, i) => left + step * (i + 0.5));
   const hMax = Math.max(10, Math.ceil(Math.max(0, ...hours.filter((v) => v != null)) / 2) * 2);
   const mgMax = niceMax(Math.max(0, ...mg.filter((v) => v != null)) || 1);
-  const barW = Math.max(1.5, Math.min(18, step - 2));
+  const barW = Math.max(1.5, Math.min(18, step * 0.6));
   let out = '';
 
   const txt = (x, y, t, anchor = 'start', cls = 'tick') => `<text x="${x}" y="${y}" text-anchor="${anchor}" class="${cls}">${t}</text>`;
