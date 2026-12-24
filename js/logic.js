@@ -4,20 +4,32 @@ const AMOUNT = ['No', 'Poco', 'Bastante', 'Mucho'];
 const INTENSITY = ['No', 'Leve', 'Moderado', 'Fuerte'];
 
 // count: unidades por día · level: 0 a 3 · bool: sí o no
+// occasional: se muestra plegado · legacy: ya no se carga, solo se muestra si hay datos viejos
 export const FACTORS = [
   { key: 'coffee', label: 'Café', kind: 'count', unit: 'tazas' },
   { key: 'mate', label: 'Mate', kind: 'level', levels: AMOUNT },
-  { key: 'cigarette', label: 'Cigarrillo', kind: 'count', unit: 'unidades' },
-  { key: 'cigar', label: 'Habano', kind: 'count', unit: 'unidades' },
-  { key: 'marijuana', label: 'Marihuana', kind: 'level', levels: AMOUNT },
   { key: 'alcohol', label: 'Alcohol', kind: 'count', unit: 'vasos o copas' },
   { key: 'joint', label: 'Dolor o inflamación articular', short: 'Dolor articular', kind: 'level', levels: INTENSITY },
   { key: 'workStress', label: 'Estrés laboral', kind: 'level', levels: INTENSITY },
   { key: 'conflict', label: 'Discusión o conflicto', short: 'Discusión', kind: 'level', levels: INTENSITY },
-  { key: 'gym', label: 'Gimnasio', kind: 'bool' },
-  { key: 'diet', label: 'Comí distinto de lo habitual', short: 'Comida distinta', kind: 'bool' },
+  { key: 'cigarette', label: 'Cigarrillo', kind: 'count', unit: 'unidades', occasional: true },
+  { key: 'cigar', label: 'Habano', kind: 'count', unit: 'unidades', occasional: true },
+  { key: 'marijuana', label: 'Marihuana', kind: 'level', levels: AMOUNT, occasional: true },
+  { key: 'gym', label: 'Entrené', kind: 'bool' },
+  { key: 'heavyMeal', label: 'Comí pesado o tarde', short: 'Comida pesada o tarde', kind: 'bool' },
+  { key: 'skippedMeal', label: 'Salteé comidas', kind: 'bool' },
+  { key: 'diet', label: 'Comí distinto de lo habitual', short: 'Comida distinta', kind: 'bool', legacy: true },
   { key: 'nap', label: 'Dormí siesta', short: 'Siesta', kind: 'bool' },
 ];
+
+export const TRAINING = {
+  type: [['fuerza', 'Fuerza'], ['cardio', 'Cardio'], ['otro', 'Otro']],
+  intensity: [[1, 'Suave'], [2, 'Media'], [3, 'Fuerte']],
+  time: [['morning', 'Mañana'], ['afternoon', 'Tarde'], ['night', 'Noche']],
+};
+const optionLabel = (key, value) => TRAINING[key].find(([v]) => v === value)?.[1] ?? '';
+export const trainingParts = (e) =>
+  (e.factors.gym ? Object.keys(TRAINING).map((k) => optionLabel(k, e.training[k]).toLowerCase()).filter(Boolean) : []);
 
 // En una cantidad o intensidad, `true` significa "sí, sin detalle": viene de registros
 // anteriores, cuando era una casilla. No se le inventa un número.
@@ -28,6 +40,7 @@ export const factorAmount = (e, f) => (f.kind === 'bool' || e.factors[f.key] ===
 export function factorText(e, f) {
   const name = f.short || f.label;
   const v = e.factors[f.key];
+  if (f.key === 'gym' && trainingParts(e).length) return `${name} (${trainingParts(e).join(', ')})`;
   if (v === true) return name;
   return f.kind === 'count' ? `${name} ×${v}` : `${name} ${f.levels[v].toLowerCase()}`;
 }
@@ -77,8 +90,11 @@ export function emptyEntry(date) {
     sleep: { bed: '', wake: '', awakenings: null, quality: null, feeling: null },
     meds: [{ name: DEFAULT_MED, dose: null, time: '' }],
     noMeds: false,
+    daily: [],
     anxiety: { level: null, morning: null, afternoon: null, night: null },
     factors,
+    training: { type: '', intensity: null, time: '' },
+    tags: [],
     note: '',
     updatedAt: 0,
   };
@@ -108,6 +124,12 @@ export function normalizeEntry(raw) {
     }));
   }
   e.noMeds = raw.noMeds === true;
+  e.daily = names(raw.daily, 20);
+  e.tags = names(raw.tags, 40);
+  const t = raw.training || {};
+  for (const k of Object.keys(TRAINING)) {
+    if (TRAINING[k].some(([v]) => v === t[k])) e.training[k] = t[k];
+  }
   const a = raw.anxiety || {};
   for (const k of Object.keys(e.anxiety)) e.anxiety[k] = intIn(a[k], 0, 10);
   const f = raw.factors || {};
@@ -120,6 +142,24 @@ export function normalizeEntry(raw) {
   e.note = text(raw.note, 5000);
   e.updatedAt = Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0;
   return e;
+}
+
+const names = (list, max) =>
+  [...new Set((Array.isArray(list) ? list : []).map((n) => text(n, 60).trim()).filter(Boolean))].slice(0, max);
+
+/** Ajustes propios del usuario: etiquetas y tomas diarias. Viven solo en el dispositivo. */
+export function normalizeSettings(raw) {
+  const daily = new Map();
+  for (const d of Array.isArray(raw?.daily) ? raw.daily : []) {
+    const name = text(d?.name, 60).trim();
+    if (name && !daily.has(name)) daily.set(name, { name, dose: text(d.dose, 30).trim() });
+  }
+  return { tags: names(raw?.tags, 40), daily: [...daily.values()].slice(0, 20) };
+}
+
+export function mergeSettings(current, incoming) {
+  const other = normalizeSettings(incoming);
+  return normalizeSettings({ tags: [...current.tags, ...other.tags], daily: [...current.daily, ...other.daily] });
 }
 
 /** Junta un backup con lo que ya hay: por cada día queda la versión editada más tarde. */
@@ -181,10 +221,17 @@ export function mean(values) {
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
 }
 
-/** Nivel general; si no se cargó, el promedio de los momentos cargados. */
+const momentValues = (e) => MOMENTS.map((m) => e.anxiety[m.key]).filter((v) => v != null);
+export const momentCount = (e) => momentValues(e).length;
+
+/** Promedio de los momentos cargados; en registros anteriores, el nivel general. */
 export function anxietyValue(e) {
-  if (e.anxiety.level != null) return e.anxiety.level;
-  return mean(MOMENTS.map((m) => e.anxiety[m.key]));
+  return mean(momentValues(e)) ?? e.anxiety.level;
+}
+
+export function anxietyPeak(e) {
+  const v = momentValues(e);
+  return v.length ? Math.max(...v) : e.anxiety.level;
 }
 
 export const METRICS = [
@@ -195,20 +242,39 @@ export const METRICS = [
   { key: 'clona', label: 'Clonazepam (mg)', get: clonazepamMg },
 ];
 
+/** "intensidad 2,5 de 3 · fuerza 2 · cardio 1" para un grupo de días. */
+export function trainingDetail(group) {
+  const days = group.filter((e) => e.factors.gym);
+  const intensity = mean(days.map((e) => e.training.intensity));
+  const parts = intensity == null ? [] : [`intensidad ${formatNumber(intensity)} de 3`];
+  for (const key of ['type', 'time']) {
+    for (const [value, label] of TRAINING[key]) {
+      const n = days.filter((e) => e.training[key] === value).length;
+      if (n) parts.push(`${label.toLowerCase()} ${n}`);
+    }
+  }
+  return parts.join(' · ');
+}
+
+/** Alto: algún momento llegó a 7. Bajo: ninguno pasó de 3. */
 export function compareGroups(entries) {
-  const high = entries.filter((e) => anxietyValue(e) != null && anxietyValue(e) >= 7);
-  const low = entries.filter((e) => anxietyValue(e) != null && anxietyValue(e) <= 3);
+  const high = entries.filter((e) => anxietyPeak(e) != null && anxietyPeak(e) >= 7);
+  const low = entries.filter((e) => anxietyPeak(e) != null && anxietyPeak(e) <= 3);
   const stat = (group, get) => {
     const values = group.map(get).filter((v) => v != null);
     return { value: mean(values), n: values.length };
   };
   const metrics = METRICS.map((m) => ({ label: m.label, high: stat(high, m.get), low: stat(low, m.get) }));
   const share = (group, f) => {
-    const days = group.filter((e) => hasFactor(e, f)).length;
-    const average = mean(group.map((e) => factorAmount(e, f)));
-    return { days, total: group.length, ratio: group.length ? days / group.length : null, average };
+    const has = f.kind === 'tag' ? (e) => e.tags.includes(f.label) : (e) => hasFactor(e, f);
+    const days = group.filter(has).length;
+    const average = f.kind === 'tag' ? null : mean(group.map((e) => factorAmount(e, f)));
+    const detail = f.key === 'gym' ? trainingDetail(group) : '';
+    return { days, total: group.length, ratio: group.length ? days / group.length : null, average, detail };
   };
-  const factors = FACTORS.map((f) => ({ factor: f, label: f.label, high: share(high, f), low: share(low, f) }));
+  const tags = [...new Set(entries.flatMap((e) => e.tags))].map((label) => ({ key: `tag:${label}`, label, kind: 'tag' }));
+  const factors = [...FACTORS.filter((f) => !f.legacy || entries.some((e) => hasFactor(e, f))), ...tags]
+    .map((f) => ({ factor: f, label: f.label, high: share(high, f), low: share(low, f) }));
   return { high: high.length, low: low.length, metrics, factors };
 }
 
@@ -217,8 +283,9 @@ export function compareGroups(entries) {
 /** Formato para Excel en español: separador ";" y coma decimal. */
 export function toCSV(entries) {
   const head = ['Fecha', 'Me acosté', 'Me levanté', 'Horas de sueño', 'Despertares', 'Calidad (1-5)',
-    'Cómo me levanté (1-5)', 'Ansiedad', 'Ansiedad mañana', 'Ansiedad tarde', 'Ansiedad noche',
-    'Clonazepam mg', 'Total mg', 'Tomas', ...FACTORS.map((f) => (f.unit ? `${f.label} (${f.unit})` : f.label)), 'Nota'];
+    'Cómo me levanté (1-5)', 'Ansiedad promedio', 'Ansiedad máxima', 'Ansiedad mañana', 'Ansiedad tarde', 'Ansiedad noche',
+    'Clonazepam mg', 'Total mg', 'Tomas', 'Tomas diarias', ...FACTORS.map((f) => (f.unit ? `${f.label} (${f.unit})` : f.label)),
+    'Entrenamiento', 'Intensidad', 'Momento del entrenamiento', 'Etiquetas', 'Nota'];
   const cell = (v) => {
     if (v == null) return '';
     if (typeof v === 'number') return String(Math.round(v * 1000) / 1000).replace('.', ',');
@@ -230,13 +297,15 @@ export function toCSV(entries) {
     e.date, e.sleep.bed, e.sleep.wake,
     sleepHours(e) == null ? null : Math.round(sleepHours(e) * 100) / 100,
     e.sleep.awakenings, e.sleep.quality, e.sleep.feeling,
-    e.anxiety.level, e.anxiety.morning, e.anxiety.afternoon, e.anxiety.night,
-    clonazepamMg(e), totalMg(e), medsText(e),
+    anxietyValue(e), anxietyPeak(e), e.anxiety.morning, e.anxiety.afternoon, e.anxiety.night,
+    clonazepamMg(e), totalMg(e), medsText(e), e.daily.join(', '),
     ...FACTORS.map((f) => {
       const v = e.factors[f.key];
       if (f.kind === 'bool' || v === true) return v ? 'Sí' : 'No';
       return f.kind === 'count' ? v : f.levels[v];
     }),
+    ...Object.keys(TRAINING).map((k) => (e.factors.gym ? optionLabel(k, e.training[k]) : '')),
+    e.tags.join(', '),
     e.note,
   ]);
   return [head, ...rows].map((r) => r.map(cell).join(';')).join('\r\n');

@@ -1,5 +1,6 @@
 import * as L from './logic.js';
 import * as store from './store.js';
+import * as cloud from './cloud.js';
 import { ICONS } from './icons.js';
 import { buildChart, legendHTML, SERIES, shortDate } from './charts.js';
 
@@ -32,6 +33,10 @@ const choices = (path, values, selected, cls = '') =>
   `<div class="choices ${cls}">${values.map((v) =>
     `<button type="button" data-set="${path}" data-value="${v}" aria-pressed="${selected === v}">${v}</button>`).join('')}</div>`;
 
+const options = (path, list, selected) =>
+  `<div class="choices levels cols-${list.length}">${list.map(([v, label]) =>
+    `<button type="button" data-set="${path}" data-value="${v}" ${typeof v === 'string' ? 'data-text' : ''} aria-pressed="${selected === v}">${label}</button>`).join('')}</div>`;
+
 const stepper = (path, value, label) => `
   <div class="stepper">
     <button type="button" data-step="${path}" data-delta="-1" aria-label="Restar: ${label}">−</button>
@@ -39,12 +44,16 @@ const stepper = (path, value, label) => `
     <button type="button" data-step="${path}" data-delta="1" aria-label="Sumar: ${label}">+</button>
   </div>`;
 
+const DOSES = [0.25, 0.5, 1];
+
 const medRow = (m, i, isToday) => `
   <div class="med">
     <label class="med-name">Nombre<input type="text" data-med="${i}" data-field="name" value="${esc(m.name)}" list="med-names" autocomplete="off" maxlength="80"></label>
     <label>Dosis (mg)<input type="text" inputmode="decimal" data-med="${i}" data-field="dose" value="${m.dose == null ? '' : String(m.dose).replace('.', ',')}" placeholder="0,5" autocomplete="off"></label>
     <label>Hora<input type="time" data-med="${i}" data-field="time" value="${m.time}"></label>
     <button type="button" class="icon" data-action="del-med" data-index="${i}" aria-label="Quitar toma">✕</button>
+    ${m.name.trim().toLowerCase() === L.DEFAULT_MED.toLowerCase() ? `<div class="doses">${DOSES.map((d) =>
+      `<button type="button" data-action="dose" data-index="${i}" data-dose="${d}" aria-pressed="${m.dose === d}">${num(d, 3)} mg</button>`).join('')}</div>` : ''}
     ${isToday ? `<button type="button" class="now" data-action="now" data-index="${i}">Poner la hora actual</button>` : ''}
   </div>`;
 
@@ -67,9 +76,62 @@ const factorField = (f, v) => {
 };
 
 function backupReminder() {
+  const config = cloud.getConfig();
+  if (config) {
+    // Con copia automática solo se avisa si lleva varios días sin poder subir.
+    return !!config.error && Date.now() - new Date(config.lastSync || 0) > 3 * 864e5;
+  }
   const last = store.lastBackup();
   const old = !last || Date.now() - new Date(last) > 14 * 864e5;
   return old && store.allEntries().length >= 7;
+}
+
+function dailyBlock(e) {
+  const { daily } = store.getSettings();
+  // También se muestran las ya tildadas que después se quitaron de la lista.
+  const list = [...daily, ...e.daily.filter((n) => !daily.some((d) => d.name === n)).map((name) => ({ name, dose: '' }))];
+  return `
+    ${list.length ? `<div class="daily-meds">${list.map((d) =>
+      `<label class="check"><input type="checkbox" data-daily="${esc(d.name)}" ${e.daily.includes(d.name) ? 'checked' : ''}> <span>${esc(d.name)}${d.dose ? ` <small>${esc(d.dose)}</small>` : ''}</span></label>`).join('')}</div>` : ''}
+    <details class="manage">
+      <summary>${daily.length ? 'Editar mis tomas diarias' : 'Agregar una toma diaria (para tildar)'}</summary>
+      ${daily.map((d) => `<p class="managed"><span>${esc(d.name)}</span><button type="button" class="icon" data-action="del-daily" data-name="${esc(d.name)}" aria-label="Quitar ${esc(d.name)} de la lista">✕</button></p>`).join('')}
+      <div class="row">
+        <label>Nombre<input type="text" id="daily-name" data-enter="add-daily" maxlength="60"></label>
+        <label>Dosis (opcional)<input type="text" id="daily-dose" data-enter="add-daily" maxlength="30"></label>
+      </div>
+      <button type="button" data-action="add-daily">Agregar a la lista</button>
+    </details>`;
+}
+
+function anxietySummary(e) {
+  const n = L.momentCount(e);
+  if (n) return `Promedio <b>${num(L.anxietyValue(e))}</b> · máximo <b>${L.anxietyPeak(e)}</b> · ${n} de 3 momentos`;
+  return e.anxiety.level != null ? `Nivel general cargado antes: <b>${e.anxiety.level}</b>` : 'Cargá los momentos que puedas.';
+}
+
+function trainingBlock(e) {
+  return `<div id="training" class="sub" ${e.factors.gym ? '' : 'hidden'}>
+    <div class="field"><span>Tipo</span>${options('training.type', L.TRAINING.type, e.training.type)}</div>
+    <div class="field"><span>Intensidad</span>${options('training.intensity', L.TRAINING.intensity, e.training.intensity)}</div>
+    <div class="field"><span>Momento</span>${options('training.time', L.TRAINING.time, e.training.time)}</div>
+  </div>`;
+}
+
+const boolCheck = (f, e) =>
+  `<label class="check"><input type="checkbox" data-path="factors.${f.key}" ${e.factors[f.key] ? 'checked' : ''}> ${f.label}</label>${f.key === 'gym' ? trainingBlock(e) : ''}`;
+
+function tagBlock(e) {
+  const { tags } = store.getSettings();
+  const list = [...new Set([...tags, ...e.tags])];
+  return `
+    <div class="tags">${list.map((t) => `<button type="button" data-action="tag" data-name="${esc(t)}" aria-pressed="${e.tags.includes(t)}">${esc(t)}</button>`).join('')}</div>
+    <div class="row add-tag">
+      <input type="text" id="tag-name" data-enter="add-tag" maxlength="40" placeholder="Nueva etiqueta" aria-label="Nueva etiqueta">
+      <button type="button" data-action="add-tag">Agregar</button>
+    </div>
+    ${tags.length ? `<details class="manage"><summary>Editar etiquetas</summary>${tags.map((t) =>
+      `<p class="managed"><span>${esc(t)}</span><button type="button" class="icon" data-action="del-tag" data-name="${esc(t)}" aria-label="Quitar ${esc(t)} de la lista">✕</button></p>`).join('')}</details>` : ''}`;
 }
 
 const heading = (icon, title, sub = '', section = '') =>
@@ -95,10 +157,12 @@ function renderForm(date) {
   const isToday = date === today();
   const saved = !!store.getEntry(date);
   const prev = previousMeds(date);
-  const hasMoments = L.MOMENTS.some((m) => e.anxiety[m.key] != null);
+  const main = L.FACTORS.filter((f) => !f.occasional && f.kind !== 'bool');
+  const bools = L.FACTORS.filter((f) => f.kind === 'bool' && (!f.legacy || e.factors[f.key]));
+  const occasional = L.FACTORS.filter((f) => f.occasional);
 
   view.innerHTML = `
-    ${isToday && backupReminder() ? '<button type="button" class="reminder" data-action="backup">Hace más de 14 días que no hacés un backup. Tocá para guardarlo.</button>' : ''}
+    ${isToday && backupReminder() ? `<button type="button" class="reminder" data-action="backup">${cloud.getConfig() ? 'La copia automática está fallando. Tocá para revisarla.' : 'Hace más de 14 días que no hacés un backup. Tocá para guardarlo.'}</button>` : ''}
     <div class="datebar">
       <button type="button" class="icon" data-action="go-day" data-date="${L.addDays(date, -1)}" aria-label="Día anterior">‹</button>
       <div><strong>${isToday ? 'Hoy' : longDate(date)}</strong><span>${isToday ? longDate(date) : L.parseDate(date).getFullYear()}</span></div>
@@ -121,7 +185,8 @@ function renderForm(date) {
 
       <section class="card">
         ${heading('pill', 'Medicación', '', 'meds')}
-        <label class="check"><input type="checkbox" data-action="no-meds" ${e.noMeds ? 'checked' : ''}> Hoy no tomé medicación</label>
+        ${dailyBlock(e)}
+        <label class="check no-meds"><input type="checkbox" data-action="no-meds" ${e.noMeds ? 'checked' : ''}> Hoy no tomé clonazepam ni otras tomas</label>
         <div id="meds" ${e.noMeds ? 'hidden' : ''}>
           ${e.meds.map((m, i) => medRow(m, i, isToday)).join('')}
           ${removed.length ? '<p class="undo">Toma borrada <button type="button" data-action="undo-med">Deshacer</button></p>' : ''}
@@ -136,25 +201,24 @@ function renderForm(date) {
 
       <section class="card">
         ${heading('pulse', 'Ansiedad', '0 nada · 10 máxima', 'anxiety')}
-        ${choices('anxiety.level', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], e.anxiety.level, 'scale')}
-        <details ${hasMoments ? 'open' : ''}>
-          <summary>Por momento del día (opcional)</summary>
-          ${L.MOMENTS.map((m) => `<div class="field"><span>${m.label}</span>${choices(`anxiety.${m.key}`, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], e.anxiety[m.key], 'scale')}</div>`).join('')}
-        </details>
+        ${L.MOMENTS.map((m) => `<div class="field"><span>${m.label}</span>${choices(`anxiety.${m.key}`, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], e.anxiety[m.key], 'scale')}</div>`).join('')}
+        <p class="note-line" id="anxiety-summary">${anxietySummary(e)}</p>
       </section>
 
       <section class="card">
         ${heading('list', 'Factores del día')}
-        <div class="factor-group">${L.FACTORS.filter((f) => f.kind !== 'bool').map((f) => factorField(f, e.factors[f.key])).join('')}</div>
-        <div class="checks">
-          ${L.FACTORS.filter((f) => f.kind === 'bool').map((f) =>
-            `<label class="check"><input type="checkbox" data-path="factors.${f.key}" ${e.factors[f.key] ? 'checked' : ''}> ${f.label}</label>`).join('')}
-        </div>
+        <div class="factor-group">${main.map((f) => factorField(f, e.factors[f.key])).join('')}</div>
+        <div class="checks">${bools.map((f) => boolCheck(f, e)).join('')}</div>
+        <details ${occasional.some((f) => L.hasFactor(e, f)) ? 'open' : ''}>
+          <summary>Ocasionales: cigarrillo, habano, marihuana</summary>
+          <div class="factor-group">${occasional.map((f) => factorField(f, e.factors[f.key])).join('')}</div>
+        </details>
       </section>
 
       <section class="card">
         ${heading('pencil', '<label for="note">¿Qué fue distinto hoy?</label>')}
-        <textarea id="note" data-path="note" rows="3" maxlength="5000">${esc(e.note)}</textarea>
+        ${tagBlock(e)}
+        <textarea id="note" data-path="note" rows="3" maxlength="5000" placeholder="Detalle (opcional)">${esc(e.note)}</textarea>
       </section>
 
       <button type="button" class="danger" data-action="del-day" ${saved ? '' : 'hidden'}>Borrar este día</button>
@@ -166,6 +230,7 @@ function updateTotals() {
   document.getElementById('hours').textContent = L.formatHours(L.sleepHours(current));
   const mg = L.totalMg(current);
   document.getElementById('total-mg').textContent = mg == null ? '—' : `${num(mg, 3)} mg`;
+  document.getElementById('anxiety-summary').innerHTML = anxietySummary(current);
   updateMarks();
 }
 
@@ -194,11 +259,22 @@ function setPath(path, value) {
 function onFormInput(el) {
   if (el.dataset.path) {
     setPath(el.dataset.path, el.type === 'checkbox' ? el.checked : el.value);
+    if (el.dataset.path === 'factors.gym') {
+      document.getElementById('training').hidden = !el.checked;
+      if (!el.checked) {
+        current.training = { type: '', intensity: null, time: '' };
+        for (const b of document.querySelectorAll('#training button')) b.setAttribute('aria-pressed', 'false');
+      }
+    }
+  } else if (el.dataset.daily !== undefined) {
+    current.daily = current.daily.filter((n) => n !== el.dataset.daily);
+    if (el.checked) current.daily.push(el.dataset.daily);
   } else if (el.dataset.med !== undefined) {
     const med = current.meds[Number(el.dataset.med)];
     const { field } = el.dataset;
     if (field === 'dose') {
       med.dose = L.parseDose(el.value);
+      for (const b of el.closest('.med').querySelectorAll('.doses button')) b.setAttribute('aria-pressed', String(Number(b.dataset.dose) === med.dose));
       el.classList.toggle('invalid', el.value.trim() !== '' && med.dose == null);
     } else med[field] = el.value;
   } else if (el.dataset.action === 'no-meds') {
@@ -208,21 +284,40 @@ function onFormInput(el) {
   save();
 }
 
-const redrawMeds = () => {
-  save();
+const redraw = () => {
   const y = scrollY;
   renderForm(current.date);
   scrollTo(0, y);
 };
+const redrawMeds = () => { save(); redraw(); };
+
+/** Agrega a las listas propias (etiquetas o tomas diarias) y vuelve a dibujar. */
+function addOwn(kind) {
+  const input = document.getElementById(kind === 'tags' ? 'tag-name' : 'daily-name');
+  const name = input.value.trim();
+  if (!name) return input.focus();
+  const settings = store.getSettings();
+  if (kind === 'tags') {
+    settings.tags.push(name);
+    if (!current.tags.includes(name)) current.tags.push(name);
+  } else {
+    settings.daily.push({ name, dose: document.getElementById('daily-dose').value });
+  }
+  try { store.saveSettings(settings); } catch { return toast('No se pudo guardar.', true); }
+  if (kind === 'tags') save();
+  redraw();
+}
 
 function onFormClick(btn) {
-  const { set, value, step, delta, action } = btn.dataset;
+  const { set, value, step, delta, action, name } = btn.dataset;
   if (set) {
-    const v = Number(value);
+    const isText = 'text' in btn.dataset;
+    const v = isText ? value : Number(value);
     // Tocar de nuevo borra; en los factores, borrar es volver a "No".
-    const next = getPath(set) === v ? (set.startsWith('factors.') ? 0 : null) : v;
+    const empty = set.startsWith('factors.') ? 0 : isText ? '' : null;
+    const next = getPath(set) === v ? empty : v;
     setPath(set, next);
-    for (const b of btn.parentElement.children) b.setAttribute('aria-pressed', String(Number(b.dataset.value) === next));
+    for (const b of btn.parentElement.children) b.setAttribute('aria-pressed', String(b.dataset.value === String(next)));
     save();
   } else if (step) {
     const before = getPath(step);
@@ -230,6 +325,30 @@ function onFormClick(btn) {
     const next = Math.min(99, Math.max(0, (before === true ? 1 : before ?? 0) + Number(delta)));
     setPath(step, next);
     view.querySelector(`[data-out="${step}"]`).textContent = next;
+    save();
+  } else if (action === 'tag') {
+    const on = !current.tags.includes(name);
+    current.tags = current.tags.filter((t) => t !== name);
+    if (on) current.tags.push(name);
+    btn.setAttribute('aria-pressed', String(on));
+    save();
+  } else if (action === 'add-tag') addOwn('tags');
+  else if (action === 'add-daily') addOwn('daily');
+  else if (action === 'del-tag' || action === 'del-daily') {
+    if (!confirm(`¿Quitar "${name}" de la lista? Los días ya cargados no se tocan.`)) return;
+    const settings = store.getSettings();
+    if (action === 'del-tag') settings.tags = settings.tags.filter((t) => t !== name);
+    else settings.daily = settings.daily.filter((d) => d.name !== name);
+    store.saveSettings(settings);
+    redraw();
+  } else if (action === 'dose') {
+    const i = Number(btn.dataset.index);
+    const dose = Number(btn.dataset.dose);
+    current.meds[i].dose = dose;
+    const input = view.querySelector(`[data-med="${i}"][data-field="dose"]`);
+    input.value = String(dose).replace('.', ',');
+    input.classList.remove('invalid');
+    for (const b of btn.parentElement.children) b.setAttribute('aria-pressed', String(b === btn));
     save();
   } else if (action === 'add-med') {
     current.meds.push({ name: '', dose: null, time: '' });
@@ -275,10 +394,10 @@ function dayItem(e) {
     <span class="day-body">
       <span class="chips">
         <span><i class="key key-hours"></i>${L.formatHours(L.sleepHours(e))}</span>
-        <span><i class="key key-anx"></i>Ansiedad ${num(L.anxietyValue(e))}</span>
+        <span><i class="key key-anx"></i>Ansiedad ${num(L.anxietyValue(e))}${L.momentCount(e) > 1 ? ` (máx. ${L.anxietyPeak(e)})` : ''}</span>
         <span><i class="key key-mg"></i>${SERIES[2].fmt(L.clonazepamMg(e))}</span>
       </span>
-      ${e.note ? `<em>${esc(e.note)}</em>` : ''}
+      ${e.note || e.tags.length ? `<em>${esc([...e.tags, e.note].filter(Boolean).join(' · '))}</em>` : ''}
     </span>
   </a></li>`;
 }
@@ -364,14 +483,14 @@ function renderCompare() {
   const r = L.compareGroups(list);
   const bar = (ratio) => `<svg class="bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="6"/><rect class="fill" width="${ratio * 100}" height="6"/></svg>`;
   const metric = (s, total) => `<td><b>${num(s.value, 2)}</b>${s.value != null && s.n < total ? `<small>${s.n} de ${total} días con dato</small>` : ''}</td>`;
-  const factor = (s, f) => `<td>${s.ratio == null ? '<b>—</b>' : `<b>${Math.round(s.ratio * 100)}%</b><small>${s.days} de ${s.total} días</small>${bar(s.ratio)}${f.kind === 'bool' || s.average == null ? '' : `<small>promedio ${num(s.average, 1)}</small>`}`}</td>`;
+  const factor = (s, f) => `<td>${s.ratio == null ? '<b>—</b>' : `<b>${Math.round(s.ratio * 100)}%</b><small>${s.days} de ${s.total} días</small>${bar(s.ratio)}${f.kind === 'bool' || s.average == null ? '' : `<small>promedio ${num(s.average, 1)}</small>`}${s.detail ? `<small>${s.detail}</small>` : ''}`}</td>`;
   const measure = (f) => (f.kind === 'count' ? `<small>promedio en ${f.unit} por día</small>` : f.kind === 'level' ? `<small>promedio de 0 (no) a 3 (${f.levels[3].toLowerCase()})</small>` : '');
-  const head = `<thead><tr><th></th><th>Ansiedad alta<small>7 o más · ${r.high} ${r.high === 1 ? 'día' : 'días'}</small></th><th>Ansiedad baja<small>3 o menos · ${r.low} ${r.low === 1 ? 'día' : 'días'}</small></th></tr></thead>`;
+  const head = `<thead><tr><th></th><th>Ansiedad alta<small>algún momento 7 o más · ${r.high} ${r.high === 1 ? 'día' : 'días'}</small></th><th>Ansiedad baja<small>ninguno más de 3 · ${r.low} ${r.low === 1 ? 'día' : 'días'}</small></th></tr></thead>`;
 
   view.innerHTML = `
     <h1>Comparación</h1>
     ${segmented('compare', [[30, '30 días'], [90, '90 días'], [0, 'Todo']], prefs.compare)}
-    ${r.high + r.low === 0 ? emptyState('Todavía no hay días con ansiedad de 7 o más, ni de 3 o menos, en este período.', !store.allEntries().length) : `
+    ${r.high + r.low === 0 ? emptyState('Todavía no hay días con algún momento de 7 o más, ni días que no pasen de 3, en este período.', !store.allEntries().length) : `
     <div class="card">
       <h2>Promedios</h2>
       <table class="compare">${head}<tbody>
@@ -381,10 +500,10 @@ function renderCompare() {
     <div class="card">
       <h2>Factores <small>en qué porcentaje de los días estuvo</small></h2>
       <table class="compare">${head}<tbody>
-        ${r.factors.map((f) => `<tr><th scope="row">${f.label}${measure(f.factor)}</th>${factor(f.high, f.factor)}${factor(f.low, f.factor)}</tr>`).join('')}
+        ${r.factors.map((f) => `<tr><th scope="row">${esc(f.label)}${measure(f.factor)}</th>${factor(f.high, f.factor)}${factor(f.low, f.factor)}</tr>`).join('')}
       </tbody></table>
     </div>`}
-    <p class="hint">Los factores y la ansiedad son del mismo día; el sueño es el de la noche que terminó ese día. Si no cargaste el nivel general, se usa el promedio de mañana, tarde y noche.</p>`;
+    <p class="hint">Los factores y la ansiedad son del mismo día; el sueño es el de la noche que terminó ese día. Un día cuenta con los momentos que hayas cargado.</p>`;
 }
 
 // ---------- Resumen para la consulta ----------
@@ -412,9 +531,14 @@ function renderSummary() {
 
   const stat = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
   const v = (x) => (x == null ? '—' : x);
+  const count = (n) => `<b>${n}</b> ${n === 1 ? 'día' : 'días'}`;
+  const dailyNames = [...new Set([...store.getSettings().daily.map((d) => d.name), ...list.flatMap((e) => e.daily)])];
+  const tags = [...new Set(list.flatMap((e) => e.tags))];
+  const training = L.trainingDetail(list);
   const factorLine = (f) => {
     const days = list.filter((e) => L.hasFactor(e, f)).length;
     const average = L.mean(list.map((e) => L.factorAmount(e, f)));
+    if (f.key === 'gym') return `<li>${f.label}: ${count(days)}${training ? ` · ${training}` : ''}</li>`;
     const extra = !days || average == null ? '' : f.kind === 'count' ? ` · ${num(average)} por día en promedio` : ` · promedio ${num(average)} de 3`;
     return `<li>${f.label}: <b>${days}</b> ${days === 1 ? 'día' : 'días'}${extra}</li>`;
   };
@@ -437,12 +561,16 @@ function renderSummary() {
         ${stat('Calidad del sueño (1-5)', num(avg((e) => e.sleep.quality)))}
         ${stat('Cómo me levanté (1-5)', num(avg((e) => e.sleep.feeling)))}
         ${stat('Ansiedad promedio (0-10)', num(avg(L.anxietyValue)))}
+        ${stat('Días con algún momento de 7 o más', list.filter((e) => L.anxietyPeak(e) >= 7).length)}
         ${stat('Clonazepam promedio por día', clona.length ? `${num(L.mean(clona), 3)} mg` : '—')}
         ${stat('Clonazepam total del período', clona.length ? `${num(clona.reduce((a, b) => a + b, 0), 3)} mg` : '—')}
       </dl>
       ${others.size ? `<h2>Otra medicación</h2><ul>${[...others.values()].map((o) => `<li>${esc(o.name)}: ${o.days.size} ${o.days.size === 1 ? 'día' : 'días'}, ${num(o.mg, 3)} mg en total</li>`).join('')}</ul>` : ''}
+      ${dailyNames.length ? `<h2>Tomas diarias <small>sobre ${n} días registrados</small></h2><ul>${dailyNames.map((name) =>
+        `<li>${esc(name)}: ${count(list.filter((e) => e.daily.includes(name)).length)}</li>`).join('')}</ul>` : ''}
       <h2>Factores <small>días sobre ${n} registrados</small></h2>
-      <ul class="factor-list">${L.FACTORS.map(factorLine).join('')}</ul>
+      <ul class="factor-list">${L.FACTORS.filter((f) => !f.legacy || list.some((e) => L.hasFactor(e, f))).map(factorLine).join('')}${tags.map((t) =>
+        `<li>${esc(t)}: ${count(list.filter((e) => e.tags.includes(t)).length)}</li>`).join('')}</ul>
       <section class="evolution">
         <h2>Evolución</h2>
         ${legendHTML()}
@@ -451,12 +579,13 @@ function renderSummary() {
       </section>
       <h2>Día por día</h2>
       <div class="scroll"><table class="daily">
-        <thead><tr><th>Día</th><th>Acosté</th><th>Levanté</th><th>Sueño</th><th>Desp.</th><th>Calidad</th><th>Al levantarme</th><th>Ansiedad<small>gral (M/T/N)</small></th><th>Medicación</th><th>Factores</th></tr></thead>
+        <thead><tr><th>Día</th><th>Acosté</th><th>Levanté</th><th>Sueño</th><th>Desp.</th><th>Calidad</th><th>Al levantarme</th><th>Ansiedad<small>prom. (M/T/N)</small></th><th>Medicación</th><th>Factores</th></tr></thead>
         <tbody>${list.map((e) => {
           const moments = L.MOMENTS.some((m) => e.anxiety[m.key] != null)
             ? ` (${L.MOMENTS.map((m) => v(e.anxiety[m.key])).join('/')})` : '';
-          const factors = L.FACTORS.filter((f) => L.hasFactor(e, f)).map((f) => L.factorText(e, f));
-          return `<tr><td>${shortDate(e.date)}</td><td>${e.sleep.bed || '—'}</td><td>${e.sleep.wake || '—'}</td><td>${L.formatHours(L.sleepHours(e))}</td><td>${v(e.sleep.awakenings)}</td><td>${v(e.sleep.quality)}</td><td>${v(e.sleep.feeling)}</td><td>${v(e.anxiety.level)}${moments}</td><td>${esc(L.medsText(e) || '—')}</td><td>${factors.join(', ') || '—'}</td></tr>`;
+          const factors = [...L.FACTORS.filter((f) => L.hasFactor(e, f)).map((f) => L.factorText(e, f)), ...e.tags];
+          const meds = [L.medsText(e), ...e.daily].filter(Boolean).join(' + ');
+          return `<tr><td>${shortDate(e.date)}</td><td>${e.sleep.bed || '—'}</td><td>${e.sleep.wake || '—'}</td><td>${L.formatHours(L.sleepHours(e))}</td><td>${v(e.sleep.awakenings)}</td><td>${v(e.sleep.quality)}</td><td>${v(e.sleep.feeling)}</td><td>${num(L.anxietyValue(e))}${moments}</td><td>${esc(meds || '—')}</td><td>${esc(factors.join(', ')) || '—'}</td></tr>`;
         }).join('')}</tbody>
       </table></div>
       ${list.some((e) => e.note) ? `<h2>Notas</h2><ul class="notes">${list.filter((e) => e.note).map((e) => `<li><b>${shortDate(e.date)}</b> ${esc(e.note)}</li>`).join('')}</ul>` : ''}`}
@@ -497,7 +626,20 @@ function updateDataDialog() {
   const count = store.allEntries().length;
   document.getElementById('data-info').textContent =
     `${count} ${count === 1 ? 'día guardado' : 'días guardados'} en este dispositivo. ` +
-    (last ? `Último backup: ${new Date(last).toLocaleDateString('es-AR')}.` : 'Todavía no hiciste ningún backup.');
+    (last ? `Último backup manual: ${new Date(last).toLocaleDateString('es-AR')}.` : 'Todavía no hiciste ningún backup manual.');
+  updateCloud();
+}
+
+function updateCloud() {
+  const c = cloud.getConfig();
+  const when = c?.lastSync ? new Date(c.lastSync).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : '';
+  const status = document.getElementById('cloud-status');
+  status.textContent = !c ? 'Sin activar.'
+    : c.error ? `No se pudo subir: ${c.error}${when ? ` Última copia: ${when}.` : ''}`
+    : `Activada. Última copia: ${when || 'todavía no se subió nada'}.`;
+  status.classList.toggle('error', !!c?.error);
+  document.getElementById('cloud-form').hidden = !!c;
+  document.getElementById('cloud-on').hidden = !c;
 }
 
 document.getElementById('data-button').addEventListener('click', () => { updateDataDialog(); dataDialog.showModal(); });
@@ -528,6 +670,46 @@ document.getElementById('import-json').addEventListener('change', async (ev) => 
   }
 });
 
+// ---------- Copia automática ----------
+
+document.getElementById('cloud-connect').addEventListener('click', async (ev) => {
+  const button = ev.currentTarget;
+  const url = document.getElementById('cloud-url').value.trim();
+  const pass = document.getElementById('cloud-pass').value;
+  const status = document.getElementById('cloud-status');
+  button.disabled = true;
+  status.classList.remove('error');
+  status.textContent = 'Conectando…';
+  try {
+    const restored = await cloud.connect(url, pass);
+    document.getElementById('cloud-pass').value = '';
+    updateDataDialog();
+    route();
+    toast(restored ? `Copia activada. Se recuperaron ${restored} días.` : 'Copia automática activada');
+  } catch (err) {
+    updateCloud();
+    status.textContent = err.message;
+    status.classList.add('error');
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.getElementById('cloud-now').addEventListener('click', async () => {
+  cloud.schedule();
+  await cloud.flush();
+  updateCloud();
+});
+
+document.getElementById('cloud-off').addEventListener('click', () => {
+  if (confirm('¿Desactivar la copia automática? Lo que ya está en tu Drive no se borra.')) cloud.disconnect();
+});
+
+store.onChange(() => cloud.schedule());
+cloud.onStatus(updateCloud);
+addEventListener('online', () => cloud.flush());
+document.addEventListener('visibilitychange', () => cloud.flush());
+
 // ---------- Navegación y eventos ----------
 
 const screens = { historial: renderHistory, graficos: renderCharts, comparar: renderCompare, resumen: renderSummary };
@@ -552,6 +734,12 @@ function route() {
 
 view.addEventListener('input', (ev) => { if (current) onFormInput(ev.target); });
 view.addEventListener('submit', (ev) => ev.preventDefault());
+view.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && ev.target.dataset.enter) {
+    ev.preventDefault();
+    addOwn(ev.target.dataset.enter === 'add-tag' ? 'tags' : 'daily');
+  }
+});
 view.addEventListener('change', (ev) => {
   if (ev.target.id === 'pick-day' && L.isValidDate(ev.target.value) && ev.target.value <= today()) {
     location.hash = `#/dia/${ev.target.value}`;
@@ -585,6 +773,7 @@ addEventListener('resize', () => {
 });
 
 route();
+cloud.flush();
 
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -1,8 +1,8 @@
 // Primero la red (para tomar actualizaciones); sin conexión o si tarda, la copia guardada.
-const CACHE = 'registro-diario-v2';
+const CACHE = 'registro-diario-v3';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/styles.css',
-  'js/app.js', 'js/logic.js', 'js/store.js', 'js/charts.js', 'js/icons.js',
+  'js/app.js', 'js/logic.js', 'js/store.js', 'js/charts.js', 'js/icons.js', 'js/cloud.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

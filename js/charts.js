@@ -3,7 +3,7 @@ import { sleepHours, anxietyValue, clonazepamMg, parseDate, formatHours, formatN
 
 export const SERIES = [
   { key: 'hours', label: 'Sueño (horas)', get: sleepHours, fmt: formatHours },
-  { key: 'anx', label: 'Ansiedad (0 a 10)', get: anxietyValue, fmt: (v) => formatNumber(v) },
+  { key: 'anx', label: 'Ansiedad, promedio (0 a 10)', get: anxietyValue, fmt: (v) => formatNumber(v) },
   { key: 'mg', label: 'Clonazepam (mg)', get: clonazepamMg, fmt: (v) => (v == null ? '—' : `${formatNumber(v, 3)} mg`) },
 ];
 

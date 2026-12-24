@@ -73,6 +73,26 @@ input[type=checkbox] { width: 26px; height: 26px; margin: 0; flex: none; accent-
 .choices.levels button { font-size: .85rem; border-color: transparent; background: transparent; min-height: 44px; }
 button[aria-pressed=true], .choices button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
 
+.choices.levels.cols-3 { grid-template-columns: repeat(3, 1fr); }
+.doses { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.doses button { min-height: 44px; padding: 0; background: var(--field); }
+.doses button[aria-pressed=true] { background: var(--accent); }
+.sub { margin: 0 0 12px; padding: 0 0 4px 14px; border-left: 3px solid var(--soft); }
+.sub .field { margin-top: 10px; }
+.tags { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.tags:empty { display: none; }
+.tags button { min-height: 44px; border-radius: 999px; background: var(--field); max-width: 100%; overflow-wrap: anywhere; }
+.tags button[aria-pressed=true] { background: var(--accent); }
+.add-tag input { flex: 3; }
+.manage summary { font-size: .9rem; }
+.managed { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 6px; overflow-wrap: anywhere; }
+.note-line { margin: 14px 0 0; padding: 10px 14px; border-radius: 14px; background: var(--soft); font-size: .9rem; }
+.no-meds { margin-top: 6px; }
+.cloud { margin-bottom: 18px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.cloud label { margin-bottom: 10px; }
+.cloud button { width: 100%; margin-bottom: 10px; }
+dialog h3 { margin: 0 0 8px; }
+input[type=password] { width: 100%; min-height: 50px; padding: 10px 12px; font: inherit; font-size: 1.1rem; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 14px; }
 .factor-group .field { padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--line); }
 .factor-group .field:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
 .stepper { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 16px; background: var(--field); border: 1px solid var(--line); }
@@ -179,7 +199,7 @@ nav a .ico { width: 44px; height: 28px; padding: 3px 11px; border-radius: 999px;
 nav a[aria-current] { color: var(--accent); font-weight: 700; }
 nav a[aria-current] .ico { background: var(--soft); }
 
-dialog { width: min(94vw, 440px); border: 1px solid var(--line); border-radius: 22px; padding: 20px; background: var(--surface); color: var(--ink); }
+dialog { width: min(94vw, 440px); max-height: 90vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 22px; padding: 20px; background: var(--surface); color: var(--ink); }
 dialog::backdrop { background: rgb(5 8 25 / .6); }
 dialog > button, dialog > .button, dialog form button { width: 100%; margin-bottom: 10px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

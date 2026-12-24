@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#1f2a52">
@@ -34,10 +34,25 @@
 
   <dialog id="data-dialog">
     <h2>Backup de datos</h2>
+    <section class="cloud">
+      <h3>Copia automática en tu Google Drive</h3>
+      <p id="cloud-status" role="status"></p>
+      <div id="cloud-form">
+        <label>Dirección del script<input type="text" id="cloud-url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/…/exec"></label>
+        <label>Clave de cifrado (8 o más caracteres)<input type="password" id="cloud-pass" autocomplete="new-password"></label>
+        <button type="button" class="primary" id="cloud-connect">Activar</button>
+        <p class="hint">Los datos se cifran con tu clave antes de salir del teléfono. Si la perdés, la copia no se puede abrir: anotala.</p>
+      </div>
+      <div id="cloud-on">
+        <button type="button" id="cloud-now">Copiar ahora</button>
+        <button type="button" id="cloud-off">Desactivar</button>
+      </div>
+    </section>
+    <h3>Backup manual</h3>
     <p id="data-info"></p>
-    <button type="button" class="primary" id="export-json">Exportar backup (JSON)</button>
+    <button type="button" id="export-json">Exportar backup (JSON)</button>
     <label class="button">Importar backup<input type="file" id="import-json" accept=".json,application/json" class="sr-only"></label>
-    <p class="hint">Tus datos viven solo en este dispositivo. Si borrás los datos del navegador o desinstalás la app, se pierden: guardá un backup cada tanto, fuera del celular.</p>
+    <p class="hint">Sin copia automática, tus datos viven solo en este dispositivo: si borrás los datos del navegador o desinstalás la app, se pierden.</p>
     <form method="dialog"><button>Cerrar</button></form>
   </dialog>
 
