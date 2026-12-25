@@ -39,7 +39,8 @@
       <p id="cloud-status" role="status"></p>
       <div id="cloud-form">
         <label>Dirección del script<input type="text" id="cloud-url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/…/exec"></label>
-        <label>Clave de cifrado (8 o más caracteres)<input type="password" id="cloud-pass" autocomplete="new-password"></label>
+        <label>Clave de cifrado (8 o más caracteres)<input type="password" id="cloud-pass" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+        <label class="check"><input type="checkbox" id="cloud-show"> Ver la clave</label>
         <button type="button" class="primary" id="cloud-connect">Activar</button>
         <p class="hint">Los datos se cifran con tu clave antes de salir del teléfono. Si la perdés, la copia no se puede abrir: anotala.</p>
       </div>

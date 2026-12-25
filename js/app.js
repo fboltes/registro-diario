@@ -702,10 +702,16 @@ document.getElementById('import-json').addEventListener('change', async (ev) => 
 
 // ---------- Copia automática ----------
 
+const showPass = (on) => {
+  document.getElementById('cloud-pass').type = on ? 'text' : 'password';
+  document.getElementById('cloud-show').checked = on;
+};
+document.getElementById('cloud-show').addEventListener('change', (ev) => showPass(ev.target.checked));
+
 document.getElementById('cloud-connect').addEventListener('click', async (ev) => {
   const button = ev.currentTarget;
   const url = document.getElementById('cloud-url').value.trim();
-  const pass = document.getElementById('cloud-pass').value;
+  const pass = document.getElementById('cloud-pass').value.trim();
   const status = document.getElementById('cloud-status');
   button.disabled = true;
   status.classList.remove('error');
@@ -713,6 +719,7 @@ document.getElementById('cloud-connect').addEventListener('click', async (ev) =>
   try {
     const restored = await cloud.connect(url, pass);
     document.getElementById('cloud-pass').value = '';
+    showPass(false);
     updateDataDialog();
     route();
     toast(restored ? `Copia activada. Se recuperaron ${restored} días.` : 'Copia automática activada');
