@@ -80,6 +80,13 @@ export function lastDays(end, n) {
   return Array.from({ length: n }, (_, i) => addDays(end, i - n + 1));
 }
 
+/** Días sin registro dentro de los últimos `n`, sin contar hoy ni los anteriores al primero. */
+export function missingDays(dates, today, n) {
+  const have = new Set(dates);
+  const first = [...have].sort()[0];
+  return first ? lastDays(addDays(today, -1), n - 1).filter((d) => d > first && !have.has(d)) : [];
+}
+
 // ---------- Entradas ----------
 
 export function emptyEntry(date) {

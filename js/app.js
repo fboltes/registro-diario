@@ -22,7 +22,7 @@ function toast(msg, isError = false) {
   toastTimer = setTimeout(() => { toastEl.className = ''; }, isError ? 6000 : 1500);
 }
 
-const prefs = { range: 30, split: false, compare: 0 };
+const prefs = { range: 30, split: false, compare: 0, period: 30 };
 let current = null; // entrada abierta en el formulario
 let openedToday = false;
 let removed = []; // tomas borradas del día abierto, para deshacer
@@ -64,7 +64,7 @@ function medNames() {
 }
 
 const previousMeds = (date) =>
-  store.allEntries().filter((e) => e.date < date && e.meds.some((m) => m.dose != null)).pop();
+  store.allEntries().filter((e) => e.date < date && !e.noMeds && e.meds.some((m) => m.dose != null)).pop();
 
 const factorField = (f, v) => {
   const path = `factors.${f.key}`;
@@ -84,6 +84,16 @@ function backupReminder() {
   const last = store.lastBackup();
   const old = !last || Date.now() - new Date(last) > 14 * 864e5;
   return old && store.allEntries().length >= 7;
+}
+
+/** Aviso corto en "Hoy" si el día anterior quedó a medias. */
+function yesterdayReminder(date) {
+  const y = L.addDays(date, -1);
+  const entry = store.getEntry(y);
+  // Sin historial anterior no hay nada que reclamar (primer uso).
+  if (entry ? entry.anxiety.night != null : !store.allEntries().some((e) => e.date < y)) return '';
+  const what = entry ? 'sin la ansiedad de la noche' : 'sin cargar';
+  return `<button type="button" class="reminder soft" data-action="go-day" data-date="${y}">Ayer quedó ${what}. Tocá para completarlo.</button>`;
 }
 
 function dailyBlock(e) {
@@ -168,7 +178,7 @@ function renderForm(date) {
       <div><strong>${isToday ? 'Hoy' : longDate(date)}</strong><span>${isToday ? longDate(date) : L.parseDate(date).getFullYear()}</span></div>
       <button type="button" class="icon" data-action="go-day" data-date="${L.addDays(date, 1)}" aria-label="Día siguiente" ${date >= today() ? 'disabled' : ''}>›</button>
     </div>
-    ${isToday && new Date().getHours() < 4 ? `<button type="button" class="reminder" data-action="go-day" data-date="${L.addDays(date, -1)}">Es de madrugada: acá estás cargando el día nuevo. Tocá para completar el de ayer.</button>` : ''}
+    ${isToday && new Date().getHours() < 4 ? `<button type="button" class="reminder" data-action="go-day" data-date="${L.addDays(date, -1)}">Es de madrugada: acá estás cargando el día nuevo. Tocá para completar el de ayer.</button>` : isToday ? yesterdayReminder(date) : ''}
     <p id="status" class="status">${saved ? 'Guardado ✓' : 'Sin cargar todavía. Se guarda solo.'}</p>
 
     <form autocomplete="off">
@@ -403,6 +413,13 @@ function dayItem(e) {
   </a></li>`;
 }
 
+function missingCard() {
+  const missing = L.missingDays(store.allEntries().map((e) => e.date), today(), 14);
+  if (!missing.length) return '';
+  return `<div class="card missing"><h2>Sin cargar <small>en los últimos 14 días</small></h2><p>${missing.reverse().map((d) =>
+    `<a href="#/dia/${d}" aria-label="${longDate(d)}">${L.parseDate(d).toLocaleDateString('es-AR', { weekday: 'short' }).replace('.', '')} ${shortDate(d)}</a>`).join('')}</p></div>`;
+}
+
 function renderHistory() {
   const months = new Map();
   for (const e of store.allEntries().reverse()) {
@@ -415,7 +432,7 @@ function renderHistory() {
     <div class="card">
       <label>Cargar o editar otro día<input type="date" id="pick-day" max="${today()}"></label>
     </div>
-    ${months.size ? '' : emptyState('Todavía no hay días cargados.')}
+    ${months.size ? missingCard() : emptyState('Todavía no hay días cargados.')}
     ${[...months.values()].map((list) => `<h3>${monthName(list[0].date)}</h3><ul class="days">${list.map(dayItem).join('')}</ul>`).join('')}`;
 }
 
@@ -510,7 +527,8 @@ function renderCompare() {
 // ---------- Resumen para la consulta ----------
 
 function renderSummary() {
-  const dates = L.lastDays(today(), 30);
+  const days = prefs.period;
+  const dates = L.lastDays(today(), days);
   const byDate = entryMap();
   const list = dates.map((d) => byDate.get(d)).filter(Boolean);
   const n = list.length;
@@ -546,15 +564,16 @@ function renderSummary() {
 
   view.innerHTML = `
     <div class="no-print actions">
+      ${segmented('period', [[30, '30 días'], [60, '60 días'], [90, '90 días']], days)}
       <button type="button" class="primary" data-action="print">Imprimir o guardar PDF</button>
       <div class="row">
-        <button type="button" data-action="csv" data-scope="30">CSV 30 días</button>
+        <button type="button" data-action="csv" data-scope="${days}">CSV ${days} días</button>
         <button type="button" data-action="csv" data-scope="all">CSV completo</button>
       </div>
     </div>
     <article class="report">
-      <h1>Resumen de los últimos 30 días</h1>
-      <p>${shortDate(dates[0])}/${dates[0].slice(0, 4)} al ${shortDate(dates[29])}/${dates[29].slice(0, 4)} · ${n} de 30 días registrados</p>
+      <h1>Resumen de los últimos ${days} días</h1>
+      <p>${shortDate(dates[0])}/${dates[0].slice(0, 4)} al ${shortDate(dates.at(-1))}/${dates.at(-1).slice(0, 4)} · ${n} de ${days} días registrados</p>
       ${n === 0 ? emptyState('No hay registros en este período.') : `
       <dl class="stats">
         ${stat('Sueño promedio', L.formatHours(avg(L.sleepHours)))}
@@ -614,8 +633,8 @@ async function deliver(name, content, type) {
 
 async function exportCSV(scope) {
   let list = store.allEntries();
-  if (scope === '30') {
-    const from = L.addDays(today(), -29);
+  if (scope !== 'all') {
+    const from = L.addDays(today(), 1 - Number(scope));
     list = list.filter((e) => e.date >= from && e.date <= today());
   }
   if (!list.length) return toast('No hay datos para exportar.', true);
