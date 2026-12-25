@@ -1,5 +1,5 @@
 // Persistencia en localStorage: un solo usuario, una entrada por día.
-import { mergeEntries, mergeSettings, mergeSync, normalizeEntry, normalizeSettings, normalizeStamps } from './logic.js';
+import { isEmpty, mergeEntries, mergeSettings, mergeSync, normalizeEntry, normalizeSettings, normalizeStamps } from './logic.js';
 
 const KEY = 'registro-diario:v1';
 const BACKUP_KEY = 'registro-diario:ultimo-backup';
@@ -32,7 +32,9 @@ function load() {
 
 load();
 // Si la app está abierta en otra pestaña, no pisar lo que se guardó allá.
-globalThis.addEventListener?.('storage', (ev) => { if (ev.key === KEY) load(); });
+let external = () => {};
+export const onExternal = (fn) => { external = fn; };
+globalThis.addEventListener?.('storage', (ev) => { if (ev.key === KEY) { load(); external(); } });
 
 function persist(next, nextDeleted = deleted, notify = true) {
   if (loadError) throw new Error('No se pudieron leer los datos guardados.');
@@ -60,7 +62,9 @@ export function saveSettings(settings) {
 
 export const hasLoadError = () => loadError;
 export const getEntry = (date) => entries[date] ? structuredClone(entries[date]) : null;
-export const allEntries = () => Object.values(entries).sort((a, b) => a.date.localeCompare(b.date));
+const sorted = () => Object.values(entries).sort((a, b) => a.date.localeCompare(b.date));
+/** Los días con algo cargado, ordenados. */
+export const allEntries = () => sorted().filter((e) => !isEmpty(e));
 
 export function saveEntry(entry) {
   const { [entry.date]: deletedAt = 0, ...rest } = deleted;
@@ -75,7 +79,7 @@ export function deleteEntry(date) {
 }
 
 export function backupJSON() {
-  return JSON.stringify({ app: 'registro-diario', version: 1, exportedAt: new Date().toISOString(), entries: allEntries(), deleted, settings: getSettings() }, null, 2);
+  return JSON.stringify({ app: 'registro-diario', version: 1, exportedAt: new Date().toISOString(), entries: sorted(), deleted, settings: getSettings() }, null, 2);
 }
 
 function parseBackup(jsonText) {

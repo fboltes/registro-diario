@@ -107,6 +107,14 @@ export function emptyEntry(date) {
   };
 }
 
+/** true si no quedó nada cargado, por ejemplo tras tocar algo y volver a destocarlo. */
+export function isEmpty(e) {
+  const blank = emptyEntry(e.date);
+  const noMeds = e.meds.every((m) => m.dose == null && !m.time && ['', DEFAULT_MED].includes(m.name.trim()));
+  return noMeds && !e.noMeds && !e.note.trim() && !e.daily.length && !e.tags.length &&
+    ['sleep', 'anxiety', 'factors', 'training'].every((key) => Object.keys(blank[key]).every((k) => e[key][k] === blank[key][k]));
+}
+
 const intIn = (v, min, max) => (Number.isInteger(v) && v >= min && v <= max ? v : null);
 const timeStr = (v) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : '');
 const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');

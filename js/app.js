@@ -89,7 +89,8 @@ function backupReminder() {
 /** Aviso corto en "Hoy" si el día anterior quedó a medias. */
 function yesterdayReminder(date) {
   const y = L.addDays(date, -1);
-  const entry = store.getEntry(y);
+  const saved = store.getEntry(y);
+  const entry = saved && !L.isEmpty(saved) ? saved : null;
   // Sin historial anterior no hay nada que reclamar (primer uso).
   if (entry ? entry.anxiety.night != null : !store.allEntries().some((e) => e.date < y)) return '';
   const what = entry ? 'sin la ansiedad de la noche' : 'sin cargar';
@@ -147,6 +148,13 @@ function tagBlock(e) {
 const heading = (icon, title, sub = '', section = '') =>
   `<h2>${ICONS[icon]}<span class="title">${title}${sub ? `<small>${sub}</small>` : ''}</span>${section ? `<span class="mark" data-mark="${section}" title="Cargado">${ICONS.done}</span>` : ''}</h2>`;
 
+/** En iPhone, Safari y la app instalada guardan por separado: avisar antes de cargar en el lugar equivocado. */
+function installHint() {
+  const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  if (!iphone || navigator.standalone || store.allEntries().length) return '';
+  return '<p class="reminder">Estás en el navegador. Si ya instalaste la app, abrila desde su ícono: acá los datos se guardan aparte.</p>';
+}
+
 const emptyState = (text, link = true) =>
   `<div class="card empty">${ICONS.moon}<span>${text}</span>${link ? '<a href="#/hoy">Cargar el día de hoy</a>' : ''}</div>`;
 
@@ -172,6 +180,7 @@ function renderForm(date) {
   const occasional = L.FACTORS.filter((f) => f.occasional);
 
   view.innerHTML = `
+    ${isToday ? installHint() : ''}
     ${isToday && backupReminder() ? `<button type="button" class="reminder" data-action="backup">${cloud.getConfig() ? 'La copia automática está fallando. Tocá para revisarla.' : 'Hace más de 14 días que no hacés un backup. Tocá para guardarlo.'}</button>` : ''}
     <div class="datebar">
       <button type="button" class="icon" data-action="go-day" data-date="${L.addDays(date, -1)}" aria-label="Día anterior">‹</button>
@@ -282,6 +291,7 @@ function onFormInput(el) {
     if (el.checked) current.daily.push(el.dataset.daily);
   } else if (el.dataset.med !== undefined) {
     const med = current.meds[Number(el.dataset.med)];
+    if (!med) return redraw(); // la toma cambió desde otro dispositivo
     const { field } = el.dataset;
     if (field === 'dose') {
       med.dose = L.parseDose(el.value);
@@ -730,13 +740,15 @@ store.onChange(() => cloud.schedule());
 cloud.onStatus(updateCloud);
 addEventListener('online', () => cloud.flush(true));
 document.addEventListener('visibilitychange', () => cloud.flush(!document.hidden));
-// Llegaron cambios de otro dispositivo: mostrarlos sin cortar lo que se está escribiendo.
-cloud.onMerge(() => {
+// Llegaron cambios de otro dispositivo o pestaña: mostrarlos sin cortar lo que se está escribiendo.
+function refresh() {
   if (!current) return route();
   current = store.getEntry(current.date) || L.emptyEntry(current.date);
   removed = [];
   if (!view.querySelector('input:not([type=checkbox]):focus, textarea:focus')) redraw();
-});
+}
+cloud.onMerge(refresh);
+store.onExternal(refresh);
 
 // ---------- Navegación y eventos ----------
 
