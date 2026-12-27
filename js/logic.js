@@ -175,7 +175,7 @@ const latest = (a, b) => {
 
 /**
  * Ajustes propios del usuario: etiquetas y tomas diarias. No están en el código publicado.
- * `added` y `removed` guardan cuándo cambió cada una, para juntar dos dispositivos.
+ * `added` y `removed` guardan cuándo cambió cada una, para importar un backup.
  */
 export function normalizeSettings(raw) {
   const added = normalizeStamps(raw?.added);
@@ -202,23 +202,6 @@ export function mergeSettings(current, incoming) {
     added: latest(a.added, b.added),
     removed: latest(a.removed, b.removed),
   });
-}
-
-/**
- * Junta dos dispositivos: por día gana lo último que se hizo, sea editar o borrar.
- * `deleted` es { fecha: cuándo se borró }.
- */
-export function mergeSync(local, remote) {
-  const deletedAt = latest(local.deleted, remote.deleted);
-  const incoming = Object.fromEntries(remote.entries.map((e) => [e.date, e]));
-  const entries = {}, deleted = {};
-  for (const date of [...new Set([...Object.keys(local.entries), ...Object.keys(incoming), ...Object.keys(deletedAt)])].sort()) {
-    const mine = local.entries[date], theirs = incoming[date];
-    const e = theirs && (!mine || theirs.updatedAt > mine.updatedAt) ? theirs : mine;
-    if (e && !(deletedAt[date] >= e.updatedAt)) entries[date] = e;
-    else if (deletedAt[date]) deleted[date] = deletedAt[date];
-  }
-  return { entries, deleted };
 }
 
 /** Junta un backup con lo que ya hay: por cada día queda la versión editada más tarde. */

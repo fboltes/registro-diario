@@ -1,6 +1,5 @@
 import * as L from './logic.js';
 import * as store from './store.js';
-import * as cloud from './cloud.js';
 import { ICONS } from './icons.js';
 import { buildChart, legendHTML, SERIES, shortDate } from './charts.js';
 
@@ -76,11 +75,6 @@ const factorField = (f, v) => {
 };
 
 function backupReminder() {
-  const config = cloud.getConfig();
-  if (config) {
-    // Con copia automática solo se avisa si lleva varios días sin poder subir.
-    return !!config.error && Date.now() - new Date(config.lastSync || 0) > 3 * 864e5;
-  }
   const last = store.lastBackup();
   const old = !last || Date.now() - new Date(last) > 14 * 864e5;
   return old && store.allEntries().length >= 7;
@@ -181,7 +175,7 @@ function renderForm(date) {
 
   view.innerHTML = `
     ${isToday ? installHint() : ''}
-    ${isToday && backupReminder() ? `<button type="button" class="reminder" data-action="backup">${cloud.getConfig() ? 'La copia automática está fallando. Tocá para revisarla.' : 'Hace más de 14 días que no hacés un backup. Tocá para guardarlo.'}</button>` : ''}
+    ${isToday && backupReminder() ? `<button type="button" class="reminder" data-action="backup">Hace más de 14 días que no hacés un backup. Tocá para guardarlo.</button>` : ''}
     <div class="datebar">
       <button type="button" class="icon" data-action="go-day" data-date="${L.addDays(date, -1)}" aria-label="Día anterior">‹</button>
       <div><strong>${isToday ? 'Hoy' : longDate(date)}</strong><span>${isToday ? longDate(date) : L.parseDate(date).getFullYear()}</span></div>
@@ -291,7 +285,7 @@ function onFormInput(el) {
     if (el.checked) current.daily.push(el.dataset.daily);
   } else if (el.dataset.med !== undefined) {
     const med = current.meds[Number(el.dataset.med)];
-    if (!med) return redraw(); // la toma cambió desde otro dispositivo
+    if (!med) return redraw(); // la toma cambió desde otra pestaña
     const { field } = el.dataset;
     if (field === 'dose') {
       med.dose = L.parseDose(el.value);
@@ -656,20 +650,7 @@ function updateDataDialog() {
   const count = store.allEntries().length;
   document.getElementById('data-info').textContent =
     `${count} ${count === 1 ? 'día guardado' : 'días guardados'} en este dispositivo. ` +
-    (last ? `Último backup manual: ${new Date(last).toLocaleDateString('es-AR')}.` : 'Todavía no hiciste ningún backup manual.');
-  updateCloud();
-}
-
-function updateCloud() {
-  const c = cloud.getConfig();
-  const when = c?.lastSync ? new Date(c.lastSync).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : '';
-  const status = document.getElementById('cloud-status');
-  status.textContent = !c ? 'Sin activar.'
-    : c.error ? `No se pudo subir: ${c.error}${when ? ` Última copia: ${when}.` : ''}`
-    : `Activada. Última copia: ${when || 'todavía no se subió nada'}.`;
-  status.classList.toggle('error', !!c?.error);
-  document.getElementById('cloud-form').hidden = !!c;
-  document.getElementById('cloud-on').hidden = !c;
+    (last ? `Último backup: ${new Date(last).toLocaleDateString('es-AR')}.` : 'Todavía no hiciste ningún backup.');
 }
 
 document.getElementById('data-button').addEventListener('click', () => { updateDataDialog(); dataDialog.showModal(); });
@@ -700,61 +681,13 @@ document.getElementById('import-json').addEventListener('change', async (ev) => 
   }
 });
 
-// ---------- Copia automática ----------
-
-const showPass = (on) => {
-  document.getElementById('cloud-pass').type = on ? 'text' : 'password';
-  document.getElementById('cloud-show').checked = on;
-};
-document.getElementById('cloud-show').addEventListener('change', (ev) => showPass(ev.target.checked));
-
-document.getElementById('cloud-connect').addEventListener('click', async (ev) => {
-  const button = ev.currentTarget;
-  const url = document.getElementById('cloud-url').value.trim();
-  const pass = document.getElementById('cloud-pass').value.trim();
-  const status = document.getElementById('cloud-status');
-  button.disabled = true;
-  status.classList.remove('error');
-  status.textContent = 'Conectando…';
-  try {
-    const restored = await cloud.connect(url, pass);
-    document.getElementById('cloud-pass').value = '';
-    showPass(false);
-    updateDataDialog();
-    route();
-    toast(restored ? `Copia activada. Se recuperaron ${restored} días.` : 'Copia automática activada');
-  } catch (err) {
-    updateCloud();
-    status.textContent = err.message;
-    status.classList.add('error');
-  } finally {
-    button.disabled = false;
-  }
-});
-
-document.getElementById('cloud-now').addEventListener('click', async () => {
-  cloud.schedule();
-  await cloud.flush();
-  await cloud.flush(); // por si ya había una subida en curso
-  updateCloud();
-});
-
-document.getElementById('cloud-off').addEventListener('click', () => {
-  if (confirm('¿Desactivar la copia automática? Lo que ya está en tu Drive no se borra.')) cloud.disconnect();
-});
-
-store.onChange(() => cloud.schedule());
-cloud.onStatus(updateCloud);
-addEventListener('online', () => cloud.flush(true));
-document.addEventListener('visibilitychange', () => cloud.flush(!document.hidden));
-// Llegaron cambios de otro dispositivo o pestaña: mostrarlos sin cortar lo que se está escribiendo.
+// Llegaron cambios de otra pestaña: mostrarlos sin cortar lo que se está escribiendo.
 function refresh() {
   if (!current) return route();
   current = store.getEntry(current.date) || L.emptyEntry(current.date);
   removed = [];
   if (!view.querySelector('input:not([type=checkbox]):focus, textarea:focus')) redraw();
 }
-cloud.onMerge(refresh);
 store.onExternal(refresh);
 
 // ---------- Navegación y eventos ----------
@@ -819,8 +752,9 @@ addEventListener('resize', () => {
   lastWidth = innerWidth;
 });
 
+// Restos de la copia en la nube que la app tenía antes (incluye la clave).
+localStorage.removeItem('registro-diario:nube');
 route();
-cloud.flush(true);
 
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
